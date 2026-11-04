@@ -328,6 +328,9 @@
 						DevelopmentTeam = 25FH23Q3GA;
 						ProvisioningStyle = Automatic;
 					};
+					D1CBFB59F8479FB0DAAD1574 = {
+						DevelopmentTeam = 25FH23Q3GA;
+					};
 				};
 			};
 			buildConfigurationList = 7A8DBAF35038F1EEED3D432E /* Build configuration list for PBXProject "Qtunnel" */;
@@ -499,6 +502,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
+				DEVELOPMENT_TEAM = 25FH23Q3GA;
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -581,6 +585,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
+				DEVELOPMENT_TEAM = 25FH23Q3GA;
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",

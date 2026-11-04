@@ -65,6 +65,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.karsa.qtunnel.app.tests
         GENERATE_INFOPLIST_FILE: YES
+        # 真机跑测试时测试 bundle 也要签名，否则报 "requires a development team"
+        DEVELOPMENT_TEAM: 25FH23Q3GA
 
 schemes:
   Qtunnel:
