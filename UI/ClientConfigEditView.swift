@@ -16,8 +16,23 @@ struct ClientConfigEditView: View {
     @State private var backendPortText: String
     @State private var nameSuggestion: String
     @State private var showingCmd = false
-    @State private var showingRegenerateConfirm = false
     @State private var isSaving = false
+    @State private var editAlert: EditAlert?
+
+    /// 单一 alert 出口 —— 同一 View 上挂两个 alert modifier 会互相顶掉
+    enum EditAlert: Identifiable {
+        case regenerateSecret
+        case importSucceeded
+        case importFailed(String)
+
+        var id: String {
+            switch self {
+            case .regenerateSecret:     return "regen"
+            case .importSucceeded:      return "import-ok"
+            case .importFailed(let msg): return "import-err-\(msg)"
+            }
+        }
+    }
 
     init(server: Server, config: ClientConfig?) {
         self.server = server
@@ -60,12 +75,17 @@ struct ClientConfigEditView: View {
                         Text(secret).font(DS.Font.mono).lineLimit(1).truncationMode(.middle)
                         Spacer()
                         Button("Regenerate") {
-                            showingRegenerateConfirm = true
+                            editAlert = .regenerateSecret
                         }
                         .foregroundStyle(DS.Color.accent)
                     }
                 }
                 Section {
+                    Button {
+                        importServerCmd()
+                    } label: {
+                        Label("Import Server Cmd", systemImage: "square.and.arrow.down")
+                    }
                     Button {
                         showingCmd = true
                     } label: {
@@ -96,13 +116,28 @@ struct ClientConfigEditView: View {
                     command: generatedCmd()
                 )
             }
-            .alert("Regenerate Password?", isPresented: $showingRegenerateConfirm) {
-                Button("Cancel", role: .cancel) {}
-                Button("Regenerate") {
-                    secret = Password.generate()
+            .alert(item: $editAlert) { alert in
+                switch alert {
+                case .regenerateSecret:
+                    return Alert(
+                        title: Text("Regenerate Password?"),
+                        message: Text("Old server command will stop working. Copy the new command after saving."),
+                        primaryButton: .destructive(Text("Regenerate")) { secret = Password.generate() },
+                        secondaryButton: .cancel(Text("Cancel"))
+                    )
+                case .importSucceeded:
+                    return Alert(
+                        title: Text("Server Cmd imported"),
+                        message: Text("Public port, private port, crypto and password were filled from the clipboard."),
+                        dismissButton: .default(Text("OK"))
+                    )
+                case .importFailed(let msg):
+                    return Alert(
+                        title: Text("Import failed"),
+                        message: Text(msg),
+                        dismissButton: .default(Text("OK"))
+                    )
                 }
-            } message: {
-                Text("Old server command will stop working. Copy the new command after saving.")
             }
         }
     }
@@ -111,6 +146,25 @@ struct ClientConfigEditView: View {
         !secret.isEmpty
             && (Int(tunnelPortText).map { $0 > 0 && $0 < 65536 } ?? false)
             && (Int(backendPortText).map { $0 > 0 && $0 < 65536 } ?? false)
+    }
+
+    /// 从剪贴板读取已在运行的 tunnel-server 配置（启动命令或 /etc/default/qtunnel），
+    /// 还原端口 / 加密方式 / secret。host 由所属 Server 决定，命令里不含。
+    private func importServerCmd() {
+        guard let raw = UIPasteboard.general.string else {
+            editAlert = .importFailed("Clipboard is empty")
+            return
+        }
+        do {
+            let parsed = try ServerCommandParser.parse(raw)
+            tunnelPortText = String(parsed.listenPort)
+            backendPortText = String(parsed.backendPort)
+            cryptoMethod = parsed.cryptoMethod
+            secret = parsed.secret
+            editAlert = .importSucceeded
+        } catch {
+            editAlert = .importFailed(error.localizedDescription)
+        }
     }
 
     private func generatedCmd() -> String {

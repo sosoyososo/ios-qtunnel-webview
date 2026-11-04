@@ -102,3 +102,60 @@
 - `UI/ServerListView.swift`:工具栏 `topBarTrailing` 把导入按钮和 `+` 按钮并排(`[↓] [+]`);`attemptImport()` 读剪贴板 → `InstanceExport.decode` → Server dedup(按 host;不命中就创建并 `env.registerServer` 启 probe)→ Config dedup(按 `(serverId, qtunnelPort)`)→ 命中重复给 `Alert` 提供 "View Config" 跳转 `NavTarget.config(id)` → 不命中就创建 `ClientConfig`(`backendHost` 固定 `127.0.0.1`,`name` 用 `parsed.configName`)+ `env.createInstance(for:)` → success alert。列表刷新走 `@Observable` 自动。
 - Build 验证:`xcodebuild -destination 'iPhone 16 Pro (18.0)'` → BUILD SUCCEEDED;同步 `xcrun devicectl device install app` 到 iPad (2)(personal team 8V95JS2XCZ)。
 - Real-device signing 注意点:`project.yml` 必须写 `DEVELOPMENT_TEAM: 8V95JS2XCZ`(personal team),否则只 `Sign to Run Locally` 在真机会报 `requires a development team`。
+
+---
+
+## [done] 服务端配置反向导入
+
+> 涉及模块:`qtunnel-ios-web` (iOS / Swift)
+
+### 目标
+- 原有链路是**单向生成**:`ClientConfigEditView` → `ServerCmd.build()` → 粘到服务端跑
+- 新增**反向导入**:服务端已经在跑了,把它的配置文本复制过来,App 自动还原出对应的客户端配置
+
+### 支持的输入格式(自动识别)
+
+1. **启动命令**
+   ```
+   qtunnel -listen=:9000 \
+     -backend=127.0.0.1:8080 \
+     -crypto=rc4 \
+     -secret=abcdefghij
+   ```
+   兼容 `-flag=value` / `-flag value` / `--flag` / 引号 / `\` 续行
+2. **Debian env 文件**(`/etc/default/qtunnel`)
+   ```
+   LISTEN=":9000"
+   BACKEND="127.0.0.1:8080"
+   SECRET=abcdefghij
+   ```
+
+### 已决定的产品规则
+- **缺失的 flag 按服务端真实默认值补齐** — 与 `qtunnel-server/src/main.go` 保持一致:`listen=:9001` / `backend=127.0.0.1:6400` / `crypto=rc4`
+- **`-secret` 缺失直接报错** — 不静默回落到服务端的默认 `secret`(那等于放一个能猜的密码)
+- **导入入口放在 `ClientConfigEditView`** — 命令里**不含 host**(服务端在本机监听),host 由所属 `Server` 决定;放在 Config 层就不用再问用户要 host
+- **host 不参与还原** — parser 只还原端口 / 加密方式 / secret
+
+实现:
+- 新文件 `qtunnel-ios-web/Util/ServerCommandParser.swift`:纯函数 `parse(_:) -> Parsed`,内部按「先试命令行 → 再试 env 文件」自动分流;`Parsed` 含 `listenPort` / `backendPort` / `cryptoMethod` / `secret`;`ParseError` 5 种(`emptyInput` / `noRecognizedFlags` / `missingSecret` / `invalidPort` / `invalidCryptoMethod`),每条都有 user-facing 文案。含手写 shell 分词器(`tokenize`),支持引号、转义、`\` 续行。
+- `UI/ClientConfigEditView.swift`:action 区新增 **Import Server Cmd** 按钮(排在 "Generate Server Cmd" 之前)→ `importServerCmd()` 读 `UIPasteboard.general.string` → 解析 → 回填 4 个字段。
+- ⚠️ 原文件上挂了两个 `.alert` modifier(SwiftUI 会互相顶掉,后挂的覆盖前面的),统一合并成单个 `.alert(item: $editAlert)`,用 `EditAlert` 枚举区分 `regenerateSecret` / `importSucceeded` / `importFailed(String)`。
+- 新文件 `qtunnel-ios-web/Tests/ServerCommandParserTests.swift`:15 个用例,含 **round-trip** —— App 自己 `ServerCmd.build()` 产出的命令必须能被自己解析回来。
+
+验证:
+- `xcodebuild test` → 42 tests, 1 skipped, 0 failures(`ServerCommandParserTests` 15/15)
+- 模拟器全流程(iPhone 17 Pro):粘贴 `qtunnel -listen=:9000 -backend=127.0.0.1:8080 -crypto=rc4 -secret=abcdefghij` → Import → Public Port `9000` / Private Port `8080` / Method `rc4` / secret `abcdefghij`(替换掉原随机值)全部还原 → Save → 列表行显示 `rc4 • localhost:9,000 -> :8,080`,UserDefaults `tunnel.store.v1` 落盘内容一致
+
+### 已知缺口(未做)
+- **`-listen` 的 host 部分被丢弃** — `qtunnel-server/src/main.go:30` 的 `-listen` 是完整 `host:port`,所以 `-listen=203.0.113.5:9000` 里的 host 是可还原的;当前 parser 只取 `:` 后面的端口
+- **未验证「导入的配置真能连上」** — 目前只验证到字段还原 + 落库,端到端连通性(真起 `qtunnel-server` + 模拟器客户端)还没做
+
+---
+
+## 信息源(实现时查阅)
+
+- 服务端 flag 与默认值 → `qtunnel-server/src/main.go`(flag 定义 + `main.go` 默认值)
+- 启动命令拼装 → `qtunnel-ios-web/Util/ServerCmd.swift`
+- 反向解析 → `qtunnel-ios-web/Util/ServerCommandParser.swift`
+- 导入 UI → `qtunnel-ios-web/UI/ClientConfigEditView.swift`
+- 现有 JSON 导入(Instance 级) → `qtunnel-ios-web/Util/InstanceExport.swift` + `UI/ServerListView.swift`
