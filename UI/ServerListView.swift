@@ -175,7 +175,7 @@ struct ServerListView: View {
                 )
                 .listRowBackground(Color.clear)
 
-                HelpButton(label: "What is Porta?", action: { showingHelp = true }, prominent: true)
+                HelpButton(label: "What is Veilink?", action: { showingHelp = true }, prominent: true)
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
             }

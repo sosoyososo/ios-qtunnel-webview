@@ -47,3 +47,6 @@ Icon
 # （否则 AppIcon 被 *.png 吃掉，clone 下来是坏图标）
 !Assets.xcassets/**/*.png
 main/
+
+# 本机私有凭证（ASC API key）
+Makefile.local

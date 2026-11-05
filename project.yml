@@ -31,9 +31,10 @@ targets:
     info:
       path: App/Info.plist
       properties:
-        CFBundleDisplayName: Porta
-        CFBundleShortVersionString: "0.1.0"
-        CFBundleVersion: "1"
+        CFBundleDisplayName: Veilink
+        # 由 build setting 驱动，`make ios-ipa IOS_VERSION=x IOS_BUILD=n` 才能真正改版本号
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchStoryboardName: LaunchScreen
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
@@ -48,11 +49,14 @@ targets:
           NSAllowsLocalNetworking: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.karsa.qtunnel.app
+        PRODUCT_BUNDLE_IDENTIFIER: info.karsa.ios.app.qtunnel
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: 25FH23Q3GA
+        # archive / TestFlight 需要；命令行 `MARKETING_VERSION=` / `CURRENT_PROJECT_VERSION=` 可覆盖
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
 
   QtunnelTests:
     type: bundle.unit-test

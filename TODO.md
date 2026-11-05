@@ -152,6 +152,89 @@
 
 ---
 
+## [done] Makefile 构建 / TestFlight 管线
+
+> 涉及模块:`qtunnel-ios-web` (iOS / Swift)
+
+### 目标
+- 参考兄弟项目 `~/Downloads/upwork/drasif/DrAsif/Makefile`,给本项目配一套等价的 Makefile
+- 支持:构建、跑模拟器、跑真机、跑单测、archive + 导出 IPA、上传 TestFlight(`make tf`)
+
+### ⚠️ 账号隔离(硬约束)
+
+两个项目用**不同的开发者团队**,ASC key 不可互换:
+
+| 项目 | 团队 | Team ID | 主体 |
+|---|---|---|---|
+| **qtunnel-ios-web** | Hongtao Wang (Individual) | `25FH23Q3GA` | 本项目 |
+| drasif | KANJU LTD | `3C48ZZ4ZCW` | 兄弟项目 |
+
+本地 `~/.private_keys/` 下的两个 key(`9346UK6VDD` / `7R9ND6QVJM`)**都属于 KANJU LTD**,qtunnel 侧还没有 key。
+
+防串号机制:`make asc-check` 在上传前用 `xcrun altool --list-apps` 拉一遍该 key 可见的 App 列表,若看不到 `info.karsa.ios.app.qtunnel` 就直接失败并打印可见列表。误用 drasif 的 key 会在上传前被拦住。
+
+### 目标列表
+
+| 目标 | 作用 |
+|---|---|
+| `make help` | 列出所有目标 |
+| `make project` | `xcodegen generate`(改完 `project.yml` 必跑) |
+| `make ios-list` | 列出可用 destination |
+| `make ios-sim` | 模拟器构建 + 安装 + 启动 |
+| `make ios-device` | 真机(iPhone Air)构建 + 安装 + 启动 |
+| `make ios-test` | 单测(`SIM=1` 模拟器 / `DEVICE=1` 真机) |
+| `make ios-ipa` | archive + export → `build/ios/export/Qtunnel.ipa` |
+| `make ios-tf` | 上传 IPA 到 TestFlight(先跑 `asc-check`) |
+| `make asc-check` | 校验 ASC key 属于本 App 的团队 |
+| `make clean` | 清 build 产物 |
+
+### 实现
+- 新文件 `qtunnel-ios-web/Makefile`:原生 SwiftUI 工程(无 `npx cap`),`DEVELOPMENT_TEAM=25FH23Q3GA`
+- 新文件 `qtunnel-ios-web/exportOptions-appstore.plist`:`method=app-store-connect` / `teamID=25FH23Q3GA` / `signingStyle=automatic`
+- 新文件 `qtunnel-ios-web/Makefile.local.example` → 复制成 `Makefile.local`(已 gitignore)填 ASC 凭证
+- `project.yml`:Qtunnel target 加 `MARKETING_VERSION=0.1.0` / `CURRENT_PROJECT_VERSION=1`;`info.properties` 里 `CFBundleShortVersionString` / `CFBundleVersion` 改成 `$(MARKETING_VERSION)` / `$(CURRENT_PROJECT_VERSION)` —— 否则 `make ios-ipa IOS_VERSION=0.2.0 IOS_BUILD=7` 改不动版本号
+- `make ios-ipa` / `make ios-tf` 都带 `-allowProvisioningUpdates`,Xcode 首次运行会自动签发 Apple Distribution 证书和 App Store 描述文件
+
+### 验证
+- `make ios-sim` → BUILD SUCCEEDED + 模拟器启动成功(pid 60474)
+- `make ios-device` → 真机构建 + 安装成功;启动因**手机锁屏**被拒 → Makefile 对 `Locked` 单独降级为警告(提示手动打开),其它错误仍然 fail
+- `make ios-test` → 42 tests, 1 skipped, 0 failures,**TEST SUCCEEDED**
+- `make ios-ipa` → ARCHIVE SUCCEEDED + EXPORT SUCCEEDED,IPA 2.4M;解包核对:
+  - `TeamIdentifier = 25FH23Q3GA` ✅(不是 drasif 的团队)
+  - 描述文件 `iOS Team Store Provisioning Profile: com.karsa.qtunnel.app`,有效期到 2027-11-04(当时 bundle id 尚未改名,改名后需重新 archive)
+  - 版本 `0.1.0` / build `1`
+- `make ios-ipa IOS_VERSION=0.2.0 IOS_BUILD=7` → 导出 IPA 的 `CFBundleShortVersionString=0.2.0` / `CFBundleVersion=7`,覆盖生效
+- `make asc-check`(无凭证)→ 打印配置指引后 fail
+- `make asc-check ASC_API_KEY_ID=9346UK6VDD ASC_API_ISSUER=bbd022ec-…`(故意用 drasif 的 key)→ **ASC ACCOUNT MISMATCH**,列出该 key 可见的 `com.drasif.app.diet` 后 fail ✅ 防串号生效
+
+### 已知缺口
+- **qtunnel 团队的 ASC API key** —— 已就位:凭证放在 `~/.asc/Hongtao_Wang/team_key/`(`key_id` / `issuer_id` / `AuthKey_3Q68WNN5JG.p8`),Makefile 直接从该目录读,**不写进仓库**。altool 只认 `~/.private_keys/`,那里已有一份副本
+- **ASC App 记录** —— 已建,`make asc-check` 能看到 `info.karsa.ios.app.qtunnel`
+- `make ios-tf` **已实跑成功**:2026-11-04 17:26 上传 Veilink 0.1.0 (build 1) → `UPLOAD SUCCEEDED with no errors`,Delivery UUID `39c041b2-429c-47b8-a6c0-9ccd3b7f1700`;处理完成后应出现在 TestFlight
+
+---
+
+## [done] 改名 Veilink + bundle id 变更
+
+> 涉及模块:`qtunnel-ios-web` (iOS / Swift)
+
+### 改动
+- **App 显示名**:`Porta` → **`Veilink`**(`project.yml` 的 `CFBundleDisplayName` + `UI/HelpGuideView.swift` / `UI/ServerListView.swift` 里 5 处 "Porta" 文案)
+- **bundle id**:`com.karsa.qtunnel.app` → **`info.karsa.ios.app.qtunnel`**
+  - 依据:用户在 Xcode 里直接改的 `Qtunnel.xcodeproj/project.pbxproj`(16:56),但 `project.yml` 没同步,导致 `xcodegen generate` 会把改动覆盖回旧 id —— 现已两边对齐
+  - 测试 target 的 bundle id 保持 `com.karsa.qtunnel.app.tests`(跟随用户在 Xcode 里的改动,测试 bundle 跑在宿主 App 进程内,不随包发布)
+- `Makefile` 的 `BUNDLE_ID` 同步改成 `info.karsa.ios.app.qtunnel`(`ios-sim` / `ios-device` 启动、`asc-check` 校验都用它)
+
+### 验证
+- `make ios-device` → 真机构建 + 安装 + 启动成功;设备上 App 显示为 **`Veilink  info.karsa.ios.app.qtunnel  0.1.0  1`** ✅
+- `make ios-test`(模拟器)→ 42 tests, 1 skipped, 0 failures,**TEST SUCCEEDED**
+- `make ios-ipa` 需在改名后重跑(之前那个 IPA 还是旧 id + 旧名)
+
+### 已知缺口
+- **真机跑单测当前跑不通** —— 与本次改动无关:设备是**无线连接**,runner 启动 ~18 秒后报 `Exiting due to IDE disconnection` / `test runner exited with code 74`。已用「完全回退到旧 bundle id」做过对照实验,同样失败 → 判定为环境问题。**插 USB 线**再跑 `make ios-test DEVICE=1` 应该就正常了
+
+---
+
 ## 信息源(实现时查阅)
 
 - 服务端 flag 与默认值 → `qtunnel-server/src/main.go`(flag 定义 + `main.go` 默认值)
@@ -159,3 +242,5 @@
 - 反向解析 → `qtunnel-ios-web/Util/ServerCommandParser.swift`
 - 导入 UI → `qtunnel-ios-web/UI/ClientConfigEditView.swift`
 - 现有 JSON 导入(Instance 级) → `qtunnel-ios-web/Util/InstanceExport.swift` + `UI/ServerListView.swift`
+- Makefile 参考模板 → `~/Downloads/upwork/drasif/DrAsif/Makefile`
+- 团队 / 账号 → `qtunnel-ios-web/project.yml` 的 `DEVELOPMENT_TEAM`

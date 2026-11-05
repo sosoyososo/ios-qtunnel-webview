@@ -1,0 +1,23 @@
+# Machine-local, gitignored. Copy to Makefile.local only if you need to
+# override the defaults — normally nothing is needed here, because the
+# Makefile reads the credentials straight from the per-team folder:
+#
+#   ~/.asc/Hongtao_Wang/team_key/{key_id, issuer_id, AuthKey_<KEYID>.p8}
+#
+# The key must belong to the qtunnel team (Hongtao Wang / 25FH23Q3GA).
+# The sibling drasif project uses a KANJU LTD (3C48ZZ4ZCW) key — do NOT
+# reuse that one here; `make asc-check` will reject it.
+#
+#   cp Makefile.local.example Makefile.local
+
+# Point at a different team's credential folder:
+# ASC_KEY_DIR = $(HOME)/.asc/KANJU_LTD/team_key
+
+# Or hard-code the values (overrides the folder):
+# ASC_API_KEY_ID = XXXXXXXXXX
+# ASC_API_ISSUER = 11111111-2222-3333-4444-555555555555
+
+# Optional: override the device / simulator the `ios-*` targets use.
+# DEVICE_UDID  = 00008150-0009781A2152401C
+# DEVICE_ID    = 3C0B7BE4-2AEF-54E4-B937-9A0C96326420
+# SIM_NAME     = iPhone 17 Pro

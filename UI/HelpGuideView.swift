@@ -22,14 +22,14 @@ struct HelpGuideView: View {
             topBar
             TabView(selection: $currentPage) {
                 page(
-                    title: "How Porta works",
-                    subtitle: "Porta builds an encrypted tunnel between your iPhone and your own server. Only one entry point is exposed to the public Internet — your private services stay private.",
+                    title: "How Veilink works",
+                    subtitle: "Veilink builds an encrypted tunnel between your iPhone and your own server. Only one entry point is exposed to the public Internet — your private services stay private.",
                     imageName: "HowItWorks"
                 )
                 .tag(0)
 
                 page(
-                    title: "How to use Porta",
+                    title: "How to use Veilink",
                     subtitle: "Five steps to your first private service. Follow them in order; you can revisit this guide anytime via the ? button.",
                     imageName: "HowToUse"
                 )
@@ -167,7 +167,7 @@ struct HelpGuideView: View {
 
 /// 嵌入式帮助按钮（用于空状态 / 工具栏旁的链接样式）
 struct HelpButton: View {
-    var label: String = "What is Porta?"
+    var label: String = "What is Veilink?"
     var action: () -> Void
     var prominent: Bool = false
 
