@@ -9,13 +9,13 @@ final class ServerCommandParserTests: XCTestCase {
         let cmd = """
         qtunnel -listen=:9000 \\
           -backend=127.0.0.1:8080 \\
-          -crypto=rc4 \\
+          -crypto=aes256cfb \\
           -secret=abcdefghij
         """
         let parsed = try ServerCommandParser.parse(cmd)
         XCTAssertEqual(parsed.listenPort, 9000)
         XCTAssertEqual(parsed.backendPort, 8080)
-        XCTAssertEqual(parsed.cryptoMethod, .rc4)
+        XCTAssertEqual(parsed.cryptoMethod, .aes256cfb)
         XCTAssertEqual(parsed.secret, "abcdefghij")
     }
 
@@ -29,16 +29,16 @@ final class ServerCommandParserTests: XCTestCase {
     }
 
     func test_parsesSpaceSeparatedFlags() throws {
-        let cmd = "qtunnel -listen :9001 -backend 127.0.0.1:6400 -secret abc"
+        let cmd = "qtunnel -listen :9001 -backend 127.0.0.1:6400 -crypto aes256cfb -secret abc"
         let parsed = try ServerCommandParser.parse(cmd)
         XCTAssertEqual(parsed.listenPort, 9001)
         XCTAssertEqual(parsed.backendPort, 6400)
-        XCTAssertEqual(parsed.cryptoMethod, .rc4)   // 未指定 → 服务端默认
+        XCTAssertEqual(parsed.cryptoMethod, .aes256cfb)
         XCTAssertEqual(parsed.secret, "abc")
     }
 
     func test_parsesDoubleDashAndExtraFlags() throws {
-        let cmd = "/usr/bin/qtunnel --listen=:9000 --backend=127.0.0.1:8080 --secret=abc --clientmode --logto=syslog"
+        let cmd = "/usr/bin/qtunnel --listen=:9000 --backend=127.0.0.1:8080 --crypto=aes256cfb --secret=abc --clientmode --logto=syslog"
         let parsed = try ServerCommandParser.parse(cmd)
         XCTAssertEqual(parsed.listenPort, 9000)
         XCTAssertEqual(parsed.backendPort, 8080)
@@ -46,7 +46,7 @@ final class ServerCommandParserTests: XCTestCase {
     }
 
     func test_parsesQuotedValues() throws {
-        let cmd = #"qtunnel -listen=":9000" -backend="127.0.0.1:8080" -secret="a b c""#
+        let cmd = #"qtunnel -listen=":9000" -backend="127.0.0.1:8080" -crypto="aes256cfb" -secret="a b c""#
         let parsed = try ServerCommandParser.parse(cmd)
         XCTAssertEqual(parsed.listenPort, 9000)
         XCTAssertEqual(parsed.backendPort, 8080)
@@ -54,11 +54,13 @@ final class ServerCommandParserTests: XCTestCase {
     }
 
     func test_missingFlagsFallBackToServerDefaults() throws {
-        // qtunnel-server/src/main.go 的默认值：listen=:9001 backend=127.0.0.1:6400 crypto=rc4
-        let parsed = try ServerCommandParser.parse("qtunnel -secret=abc")
-        XCTAssertEqual(parsed.listenPort, 9001)
-        XCTAssertEqual(parsed.backendPort, 6400)
-        XCTAssertEqual(parsed.cryptoMethod, .rc4)
+        // qtunnel-server/src/main.go 的默认值：listen=:9001 backend=127.0.0.1:6400
+        // ⚠️ crypto 的服务端默认值是 rc4，而 RC4 已从客户端移除 → 必须报错
+        XCTAssertThrowsError(try ServerCommandParser.parse("qtunnel -secret=abc")) { error in
+            guard case .cryptoNoLongerSupported(_) = error as? ServerCommandParser.ParseError else {
+                return XCTFail("expected cryptoNoLongerSupported, got \(error)")
+            }
+        }
     }
 
     func test_roundTripsCommandGeneratedByApp() throws {
@@ -67,13 +69,13 @@ final class ServerCommandParserTests: XCTestCase {
             listenPort: 9000,
             backendHost: "127.0.0.1",
             backendPort: 8080,
-            crypto: "rc4",
+            crypto: "aes256cfb",
             secret: "abcdefghij"
         )
         let parsed = try ServerCommandParser.parse(cmd)
         XCTAssertEqual(parsed.listenPort, 9000)
         XCTAssertEqual(parsed.backendPort, 8080)
-        XCTAssertEqual(parsed.cryptoMethod, .rc4)
+        XCTAssertEqual(parsed.cryptoMethod, .aes256cfb)
         XCTAssertEqual(parsed.secret, "abcdefghij")
     }
 
@@ -84,13 +86,14 @@ final class ServerCommandParserTests: XCTestCase {
         CLIENT_MODE=false
         LISTEN=":6400"
         BACKEND="127.0.0.1:3128"
+        CRYPTO="aes256cfb"
         SECRET=secret
         LOGTO=syslog
         """
         let parsed = try ServerCommandParser.parse(env)
         XCTAssertEqual(parsed.listenPort, 6400)
         XCTAssertEqual(parsed.backendPort, 3128)
-        XCTAssertEqual(parsed.cryptoMethod, .rc4)
+        XCTAssertEqual(parsed.cryptoMethod, .aes256cfb)
         XCTAssertEqual(parsed.secret, "secret")
     }
 
@@ -124,7 +127,7 @@ final class ServerCommandParserTests: XCTestCase {
     }
 
     func test_missingSecretThrows() {
-        XCTAssertThrowsError(try ServerCommandParser.parse("qtunnel -listen=:9000")) { error in
+        XCTAssertThrowsError(try ServerCommandParser.parse("qtunnel -listen=:9000 -crypto=aes256cfb")) { error in
             XCTAssertEqual(error as? ServerCommandParser.ParseError, .missingSecret)
         }
     }
@@ -144,6 +147,33 @@ final class ServerCommandParserTests: XCTestCase {
     func test_unknownCryptoThrows() {
         XCTAssertThrowsError(try ServerCommandParser.parse("qtunnel -crypto=des -secret=x")) { error in
             XCTAssertEqual(error as? ServerCommandParser.ParseError, .invalidCryptoMethod("des"))
+        }
+    }
+
+    // MARK: - RC4 已移除
+
+    func test_explicitRC4IsRejectedWithUnsupportedMessage() {
+        XCTAssertThrowsError(
+            try ServerCommandParser.parse("qtunnel -listen=:9000 -crypto=rc4 -secret=x")
+        ) { error in
+            guard case .cryptoNoLongerSupported(_) = error as? ServerCommandParser.ParseError else {
+                return XCTFail("expected cryptoNoLongerSupported, got \(error)")
+            }
+            let message = (error as? ServerCommandParser.ParseError)?.errorDescription ?? ""
+            XCTAssertTrue(message.contains("RC4 is no longer supported"), message)
+            XCTAssertTrue(message.contains("-crypto=aes256cfb"), message)
+        }
+    }
+
+    func test_missingCryptoFlagIsRejectedAsServerDefaultRC4() {
+        XCTAssertThrowsError(
+            try ServerCommandParser.parse("qtunnel -listen=:9000 -secret=x")
+        ) { error in
+            guard case .cryptoNoLongerSupported(_) = error as? ServerCommandParser.ParseError else {
+                return XCTFail("expected cryptoNoLongerSupported, got \(error)")
+            }
+            let message = (error as? ServerCommandParser.ParseError)?.errorDescription ?? ""
+            XCTAssertTrue(message.contains("no -crypto flag"), message)
         }
     }
 }

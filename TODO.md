@@ -69,7 +69,7 @@
 - `instance.server.host` — Server 的 host 或 IP(**去重键**)
 - `instance.server_port` — 服务端监听端口(对应 Config.qtunnelPort)
 - `instance.backend_port` — 后端服务端口(对应 Config.backendPort)
-- `instance.crypto_method` — 加密方法,如 `rc4` / `aes256cfb`
+- `instance.crypto_method` — 加密方法,当前只有 `aes256cfb`(`rc4` 已从客户端移除,导入时会报错)
 - `instance.password` — 密码,明文
 
 > **Schema 演进**:v1 → v2 新增 `instance.config_name`(原来决定"不导出 instance.name"已被反转,因为 ClientConfig 有 name 字段,跨设备保留它更合理)。v1 payload 仍然接受,导入时用 `<host>:<serverPort>` 推导。
@@ -119,7 +119,7 @@
    ```
    qtunnel -listen=:9000 \
      -backend=127.0.0.1:8080 \
-     -crypto=rc4 \
+     -crypto=aes256cfb \
      -secret=abcdefghij
    ```
    兼容 `-flag=value` / `-flag value` / `--flag` / 引号 / `\` 续行
@@ -131,7 +131,7 @@
    ```
 
 ### 已决定的产品规则
-- **缺失的 flag 按服务端真实默认值补齐** — 与 `qtunnel-server/src/main.go` 保持一致:`listen=:9001` / `backend=127.0.0.1:6400` / `crypto=rc4`
+- **缺失的 flag 按服务端真实默认值补齐** — 与 `qtunnel-server/src/main.go` 保持一致:`listen=:9001` / `backend=127.0.0.1:6400`;`crypto` 例外:服务端默认值是 `rc4`,而 RC4 已从客户端移除,所以**缺 `-crypto` 直接报错**(见「移除 RC4」章节)
 - **`-secret` 缺失直接报错** — 不静默回落到服务端的默认 `secret`(那等于放一个能猜的密码)
 - **导入入口放在 `ClientConfigEditView`** — 命令里**不含 host**(服务端在本机监听),host 由所属 `Server` 决定;放在 Config 层就不用再问用户要 host
 - **host 不参与还原** — parser 只还原端口 / 加密方式 / secret
@@ -232,6 +232,71 @@
 
 ### 已知缺口
 - **真机跑单测当前跑不通** —— 与本次改动无关:设备是**无线连接**,runner 启动 ~18 秒后报 `Exiting due to IDE disconnection` / `test runner exited with code 74`。已用「完全回退到旧 bundle id」做过对照实验,同样失败 → 判定为环境问题。**插 USB 线**再跑 `make ios-test DEVICE=1` 应该就正常了
+
+---
+
+## [done] 移除 RC4 加密算法(含老配置「可挽救」路径)
+
+> 涉及模块:`qtunnel-ios-web` (iOS / Swift)
+
+### 目标
+- 客户端彻底移除 RC4 实现,不再能与 RC4 服务端通信
+- 服务端仍在用 RC4 时,App **明确提示**「RC4 已不再支持」,而不是静默失败
+- 老存档里的 RC4 配置**保留但可挽救**:提示 + 一键把加密方式切成 AES-256-CFB,**密码 / 公共端口 / 私密端口全部不变**
+
+### 关键约束(踩过的坑)
+1. **`Storage/Store.swift` 用 `try? JSONDecoder().decode(...)` 整体读 `tunnel.store.v1`**
+   → 直接删掉 `CryptoMethod.rc4` 会让老存档里的 `"cryptoMethod": "rc4"` 解码失败 → `try?` 兜底 → **servers / configs / instances 全部清空**
+   → 所以保留 `case rc4Legacy = "rc4"`(rawValue 不变)专门用于**识别**历史数据,任何使用点都拒绝它
+2. **服务端 `qtunnel-server/src/main.go:32` 的 `-crypto` 默认值仍是 `rc4`**
+   → 导入的命令**没写 `-crypto`** ⇒ 判定为「服务端仍在用 RC4」→ 报错提示(而不是默认按 AES 处理)
+
+### 改动点
+- `Models/CryptoMethod.swift`:`supported = [.aes256cfb]`;`rc4Legacy` 标记为不支持;`displayName` = "RC4 (unsupported)";`serverCmdValue` 对老配置统一输出 `aes256cfb`;新增 `upgradeTarget` + `salvageMessage(tunnelPort:backendPort:)` 文案
+- **删除** `Protocol/RC4Cipher.swift`(`RC4Cipher` + `RC4State`);`CipherFactory.make` 改为返回 `Cipher?`(不支持 → `nil`,不用 `fatalError`)
+- `Util/ServerCommandParser.swift`:`ParseError.cryptoNoLongerSupported`;缺 `-crypto` 或显式 `-crypto=rc4` → 抛该错误
+- `Util/InstanceExport.swift`:`ImportError.cryptoNoLongerSupported`;`crypto_method == "rc4"` → 抛该错误
+- `StateMachine/ClientInstanceState.swift`:`start()` / `test()` 先判 `cryptoMethod.isSupported`,否则置 `status = .failed` + `lastError = configUnsupportedMessage`;`CipherFactory.make` 返回 `nil` 时直接断开连接
+- `Models/ClientConfig.swift`:新增 `upgradedToSupportedCrypto()` —— **只改 `cryptoMethod`,其余字段一律保留**
+- `UI/AppEnvironment.swift`:新增 `upgradeCrypto(for:)` —— 换算法后落盘
+- `UI/CryptoUpgradeNotice.swift`(新增):复用提示 + 「Switch to AES-256-CFB」按钮 + 确认弹窗
+- `UI/ClientConfigListView.swift`:老配置行不再是 `NavigationLink`,而是触发弹窗的 `Button`;行内红字「Can't run — tap to switch to AES-256-CFB」
+- `UI/InstanceDetailView.swift`:改为从 store 实时读 `currentConfig`(避免传进来的快照过期);老配置显示 `CryptoUpgradeNotice`;Test / Run 在不支持时禁用
+- `UI/ClientConfigEditView.swift`:打开老配置时弹带端口信息的提示;Crypto 区显示红字 + 切换按钮
+- `UI/ServerListView.swift`:`ClientConfigListView` 增加 `onOpenConfig` 回调,切换算法后直接跳进实例列表
+
+### 为什么换算法不用换密码(已对源码核实)
+服务端 `qtunnel-server/src/tunnel/cipher.go::secretToKey(secret, size)` 只依赖 secret:
+- size=16(RC4)key = `MD5(secret)[0..14] + 0x00`
+- size=32(AES-256-CFB)key = `MD5(secret)[0..14] + 0x00 + MD5(secret‖secret)[0..14] + 0x00`
+- ⇒ **RC4 的 16 字节 key 正好是 AES-256 key 的前 16 字节** ⇒ 密钥只由 secret 派生,**换算法不需要换密码**
+- 端口(公共 `tunnelPort` / 私密 `backendPort`)与算法无关,原样复用
+- ⇒ 服务端只要用**同一个 secret** 重启成 `-crypto=aes256cfb`,老客户端配置改个算法就能直接用
+- ⚠️ 末字节 `0x00` 是协议契约(Go 端 md5 累加器不复位 + 每块只拷 15 字节),**不能"修"**
+
+### 验证
+- `make ios-test` → 44 tests, 1 skipped, 0 failures,**TEST SUCCEEDED**(新增 3 个:`test_upgradeLegacyConfigKeepsSecretAndPorts`、`test_upgradeLegacyConfigPersistsThroughStore`、`test_rc4KeyIsPrefixOfAESKey`)
+- `make ios-ipa` → ARCHIVE + EXPORT 均成功(RC4 文件已删,无残留引用)
+- 模拟器全流程(iPhone 17 Pro / iOS 26.4),存档里塞一份 `"cryptoMethod": "rc4"` 的老配置:
+  - 首页 Instances 行显示红字 **「Legacy VPS · RC4 (unsupported)」**,存档其余内容不丢 ✅
+  - Server → ConfigList 行显示红字 **「RC4 (unsupported)」+「Can't run — tap to switch to AES-256-CFB」** ✅
+  - 点该行 → 弹窗 **「RC4 is no longer supported」**,正文含
+    *「…Switch it to AES-256-CFB, then restart the tunnel-server with -crypto=aes256cfb. Your password stays the same and both ports are reused: public :9000, private :8080.」* ✅
+  - 点「Switch to AES-256-CFB」→ 自动进入实例列表,行变蓝 **AES-256-CFB** ✅
+  - Instance 详情:Crypto = **AES-256-CFB**,Test / Run 由禁用变可用,Remote `10.0.0.9:9000 → :8080` 不变 ✅
+  - 「Copy Server Cmd」剪贴板内容:
+    ```
+    qtunnel -listen=:9000 \
+      -backend=127.0.0.1:8080 \
+      -crypto=aes256cfb \
+      -secret=abcdefghij
+    ```
+    —— **secret 原样保留,两个端口原样保留**,只有 `-crypto` 变了 ✅
+  - 杀掉 App 重启 → 仍是 AES-256-CFB(已落盘)✅
+
+### 已知缺口 / 遗留
+- **服务端 `qtunnel-server` 本次未改动**(独立 git 仓库):服务端仍支持 rc4、默认仍是 rc4 —— 这正是客户端要检测的对象。用户的服务端必须重启成 `-crypto=aes256cfb`(secret 不变)才能真正连上
+- **凡是没显式写 `-crypto` 启动的服务端,导入命令时都会被判为「RC4 服务端」并报错** —— 这是刻意为之(服务端默认值就是 rc4),提示文案已说明如何重启
 
 ---
 

@@ -34,6 +34,15 @@ final class ClientInstanceState {
             Log.debug("ClientInstanceState", "start ignored, status=\(status)")
             return
         }
+        // 加密算法已被客户端移除（RC4）—— 直接失败并把原因摆给用户
+        guard clientConfig.cryptoMethod.isSupported else {
+            lastError = CryptoMethod.configUnsupportedMessage
+            activeConfig = nil
+            activeServer = nil
+            status = .failed
+            Log.error("ClientInstanceState", "start refused: \(clientConfig.cryptoMethod.cliValue) is no longer supported")
+            return
+        }
         teardownNetwork()   // 清理上一次运行遗留的 listener/forwarders
         actualLocalPort = 0
         lastError = nil
@@ -65,7 +74,9 @@ final class ClientInstanceState {
     /// Test 模式：5s timeout，成功/失败都关闭
     func test(clientConfig: ClientConfig, server: Server) async -> TestResult {
         let start = Date()
-        let cipher = CipherFactory.make(method: clientConfig.cryptoMethod, secret: clientConfig.secret)
+        guard let cipher = CipherFactory.make(method: clientConfig.cryptoMethod, secret: clientConfig.secret) else {
+            return .failure(reason: CryptoMethod.configUnsupportedMessage, latencyMs: 0)
+        }
 
         // 起 listener
         let listener = LocalListener()
@@ -129,7 +140,11 @@ final class ClientInstanceState {
             return
         }
         // 每条本地连接 = 新 cipher + 新隧道（服务端 transport 也按连接 NewCipher）
-        let cipher = CipherFactory.make(method: cfg.cryptoMethod, secret: cfg.secret)
+        guard let cipher = CipherFactory.make(method: cfg.cryptoMethod, secret: cfg.secret) else {
+            // 加密算法已被客户端移除（RC4）—— 没有 cipher 可用，直接断开
+            conn.cancel()
+            return
+        }
         let tunnel = TunnelConnection(host: server.host, port: cfg.tunnelPort, cipher: cipher)
         let key = ObjectIdentifier(conn)
         let forwarder = TCPForwarder(local: conn, tunnel: tunnel) { [weak self] in

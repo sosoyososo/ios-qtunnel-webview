@@ -12,7 +12,7 @@ import Foundation
 ///     "server": { "name": "...", "host": "..." },
 ///     "server_port": 9000,
 ///     "backend_port": 8080,
-///     "crypto_method": "rc4" | "aes256cfb",
+///     "crypto_method": "aes256cfb",
 ///     "password": "<plaintext>"
 ///   }
 /// }
@@ -70,6 +70,8 @@ enum InstanceExport {
         case missingField(String)
         case invalidPort(String, Int)
         case invalidCryptoMethod(String)
+        /// 导出里用的算法已被客户端移除（目前只有 RC4）
+        case cryptoNoLongerSupported(String)
         case passwordEmpty
 
         var errorDescription: String? {
@@ -81,6 +83,8 @@ enum InstanceExport {
             case .missingField(let f):      return "Missing field: \(f)"
             case .invalidPort(let f, let v):return "Invalid port in \(f): \(v)"
             case .invalidCryptoMethod(let v): return "Unknown crypto method: \(v)"
+            case .cryptoNoLongerSupported(let reason):
+                return "RC4 is no longer supported. \(reason) Restart the tunnel-server with -crypto=aes256cfb and export the config again."
             case .passwordEmpty:            return "Password is empty"
             }
         }
@@ -147,7 +151,12 @@ enum InstanceExport {
         guard inst.backend_port > 0, inst.backend_port < 65536 else {
             throw ImportError.invalidPort("backend_port", inst.backend_port)
         }
-        guard let crypto = CryptoMethod.allCases.first(where: { $0.cliValue == inst.crypto_method }) else {
+        guard let crypto = CryptoMethod.supported.first(where: { $0.cliValue == inst.crypto_method }) else {
+            if inst.crypto_method == CryptoMethod.rc4Legacy.cliValue {
+                throw ImportError.cryptoNoLongerSupported(
+                    "This exported config uses RC4."
+                )
+            }
             throw ImportError.invalidCryptoMethod(inst.crypto_method)
         }
         guard !inst.password.isEmpty else { throw ImportError.passwordEmpty }

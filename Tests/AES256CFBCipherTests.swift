@@ -3,8 +3,8 @@ import XCTest
 
 final class AES256CFBCipherTests: XCTestCase {
 
-    func test_encryptDecryptRoundtrip() {
-        let cipher = CipherFactory.make(method: .aes256cfb, secret: "testsecret")
+    func test_encryptDecryptRoundtrip() throws {
+        let cipher = try XCTUnwrap(CipherFactory.make(method: .aes256cfb, secret: "testsecret"))
         let plain: [UInt8] = Array("thisISaCLEARtext".utf8)
         var ciphered = plain
         cipher.encrypt(&ciphered)
@@ -21,10 +21,10 @@ final class AES256CFBCipherTests: XCTestCase {
         XCTAssertEqual(key.count, 32)
     }
 
-    func test_GoServerTestVector() {
+    func test_GoServerTestVector() throws {
         let secret = "testsecret"
         let clearText = "thisISaCLEARtext"
-        let cipher = CipherFactory.make(method: .aes256cfb, secret: secret)
+        let cipher = try XCTUnwrap(CipherFactory.make(method: .aes256cfb, secret: secret))
         var dst = [UInt8](clearText.utf8)
         cipher.encrypt(&dst)
         var dst2 = dst
@@ -32,12 +32,17 @@ final class AES256CFBCipherTests: XCTestCase {
         XCTAssertEqual(String(bytes: dst2, encoding: .utf8), clearText)
     }
 
-    func test_longStreamRoundtrip() {
-        let cipher = CipherFactory.make(method: .aes256cfb, secret: "longstreamkey")
+    func test_longStreamRoundtrip() throws {
+        let cipher = try XCTUnwrap(CipherFactory.make(method: .aes256cfb, secret: "longstreamkey"))
         let plain = [UInt8](repeating: 0xCD, count: 100_000)
         var ciphered = plain
         cipher.encrypt(&ciphered)
         cipher.decrypt(&ciphered)
         XCTAssertEqual(ciphered, plain)
+    }
+
+    /// 已移除的算法拿不到 cipher —— 调用方必须自己处理（提示用户改用 AES）
+    func test_removedCryptoMethodProducesNoCipher() {
+        XCTAssertNil(CipherFactory.make(method: .rc4Legacy, secret: "testsecret"))
     }
 }

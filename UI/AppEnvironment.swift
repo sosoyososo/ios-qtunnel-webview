@@ -62,4 +62,15 @@ final class AppEnvironment {
         store.upsertClientInstance(inst)
         return inst
     }
+
+    /// 把老配置（RC4）的加密方式换成当前支持的算法 —— **只改算法**。
+    /// secret / 公共端口 / 私密端口全部保留，所以服务端只要用同一个 secret
+    /// 重启成 `-crypto=aes256cfb`，这个 config 就能直接复用。
+    @discardableResult
+    func upgradeCrypto(for config: ClientConfig) -> ClientConfig {
+        guard !config.cryptoMethod.isSupported else { return config }
+        let upgraded = config.upgradedToSupportedCrypto()
+        store.upsertClientConfig(upgraded)
+        return upgraded
+    }
 }

@@ -50,7 +50,7 @@ struct InstanceDetailView: View {
             Section {
                 Button {
                     Task {
-                        let r = await state.test(clientConfig: config, server: server)
+                        let r = await state.test(clientConfig: currentConfig, server: server)
                         switch r {
                         case .success(let ms): testResult = .success(ms)
                         case .failure(let reason, _): testResult = .failure(reason)
@@ -59,7 +59,7 @@ struct InstanceDetailView: View {
                 } label: {
                     Label("Test (5s)", systemImage: "bolt.horizontal.circle")
                 }
-                .disabled(state.status == .running)
+                .disabled(state.status == .running || !currentConfig.cryptoMethod.isSupported)
 
                 if state.status == .running {
                     Button(role: .destructive) {
@@ -70,7 +70,7 @@ struct InstanceDetailView: View {
                 } else {
                     Button {
                         Task {
-                            await state.start(clientConfig: config, server: server)
+                            await state.start(clientConfig: currentConfig, server: server)
                             // 持久化 localPort 到 store
                             var updated = instance
                             updated.localPort = env.instanceState(for: instance).actualLocalPort
@@ -81,12 +81,15 @@ struct InstanceDetailView: View {
                     } label: {
                         Label("Run", systemImage: "play.circle")
                     }
-                    .disabled(state.status == .handshaking)
+                    .disabled(state.status == .handshaking || !currentConfig.cryptoMethod.isSupported)
                 }
             }
 
             Section("Config") {
-                LabeledRow("Crypto", value: config.cryptoMethod.displayName)
+                LabeledRow("Crypto", value: currentConfig.cryptoMethod.displayName)
+                if !currentConfig.cryptoMethod.isSupported {
+                    CryptoUpgradeNotice(config: currentConfig)
+                }
                 Button {
                     copyServerCmd()
                 } label: {
@@ -100,7 +103,7 @@ struct InstanceDetailView: View {
                 ForEach(webViewIds, id: \.self) { wvId in
                     if let wv = env.store.data.webViews.first(where: { $0.id == wvId }) {
                         NavigationLink {
-                            WebViewCanvas(initialWebView: wv, config: config, instance: instance)
+                            WebViewCanvas(initialWebView: wv, config: currentConfig, instance: instance)
                         } label: {
                             Text("WebView #\(wv.indexInConfig)")
                         }
@@ -168,6 +171,12 @@ struct InstanceDetailView: View {
         }
     }
 
+    /// 实时读 store 里的 config —— 切换加密算法后要立刻反映出来
+    /// （传进来的 `config` 是进入页面时的快照）
+    private var currentConfig: ClientConfig {
+        env.store.data.clientConfigs.first(where: { $0.id == config.id }) ?? config
+    }
+
     private func statusText(_ s: ClientInstanceState) -> String {
         switch s.status {
         case .idle: return "Idle"
@@ -212,13 +221,14 @@ struct InstanceDetailView: View {
     }
 
     /// 生成与 ClientConfigEditView 一致的服务端启动命令并拷贝到剪贴板
+    /// ⚠️ 老配置（RC4）生成的是当前支持的算法 —— 用户复制过去就能直接重启服务端
     private func copyServerCmd() {
         let cmd = ServerCmd.build(
-            listenPort: config.tunnelPort,
+            listenPort: currentConfig.tunnelPort,
             backendHost: "127.0.0.1",
-            backendPort: config.backendPort,
-            crypto: config.cryptoMethod.cliValue,
-            secret: config.secret
+            backendPort: currentConfig.backendPort,
+            crypto: currentConfig.cryptoMethod.serverCmdValue,
+            secret: currentConfig.secret
         )
         UIPasteboard.general.string = cmd
         copiedServerCmd = true
@@ -231,7 +241,7 @@ struct InstanceDetailView: View {
 
     /// 导出当前 instance 的配置（JSON）到剪贴板
     private func performExport() {
-        let json = InstanceExport.encode(instance: instance, config: config, server: server)
+        let json = InstanceExport.encode(instance: instance, config: currentConfig, server: server)
         UIPasteboard.general.string = json
         copiedExport = true
         UIImpactFeedbackGenerator(style: .light).impactOccurred()

@@ -12,11 +12,14 @@ struct ServerListView: View {
         case success(configName: String)
         case duplicate(configId: UUID, configName: String)
         case error(String)
+        /// 导入的内容还在用已被移除的算法（RC4）
+        case cryptoUnsupported(String)
         var id: String {
             switch self {
             case .success(let n):       return "ok-\(n)"
             case .duplicate(let id, _): return "dup-\(id.uuidString)"
             case .error(let m):         return "err-\(m)"
+            case .cryptoUnsupported(let m): return "crypto-unsupported-\(m)"
             }
         }
     }
@@ -34,7 +37,9 @@ struct ServerListView: View {
                 switch target {
                 case .server(let id):
                     if let server = env.store.data.servers.first(where: { $0.id == id }) {
-                        ClientConfigListView(server: server)
+                        ClientConfigListView(server: server) { configId in
+                            path.append(NavTarget.config(configId))
+                        }
                     }
                 case .config(let id):
                     if let cfg = env.store.data.clientConfigs.first(where: { $0.id == id }),
@@ -109,6 +114,12 @@ struct ServerListView: View {
                         message: Text(msg),
                         dismissButton: .default(Text("OK"))
                     )
+                case .cryptoUnsupported(let msg):
+                    return Alert(
+                        title: Text("RC4 is no longer supported"),
+                        message: Text(msg),
+                        dismissButton: .default(Text("OK"))
+                    )
                 }
             }
         }
@@ -123,6 +134,13 @@ struct ServerListView: View {
         let parsed: InstanceExport.Parsed
         do {
             parsed = try InstanceExport.decode(raw)
+        } catch let error as InstanceExport.ImportError {
+            if case .cryptoNoLongerSupported = error {
+                importAlert = .cryptoUnsupported(error.localizedDescription)
+            } else {
+                importAlert = .error(error.localizedDescription)
+            }
+            return
         } catch {
             importAlert = .error(error.localizedDescription)
             return
@@ -267,7 +285,7 @@ private struct HomeInstanceRow: View {
                     .font(DS.Font.headline)
                 Text("\(server.name) · \(config.cryptoMethod.displayName)")
                     .font(DS.Font.caption1)
-                    .foregroundStyle(DS.Color.labelSecondary)
+                    .foregroundStyle(config.cryptoMethod.isSupported ? DS.Color.labelSecondary : DS.Color.statusDown)
                 Text(portText)
                     .font(DS.Font.caption1)
                     .foregroundStyle(DS.Color.labelSecondary)

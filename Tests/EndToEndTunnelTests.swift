@@ -9,7 +9,7 @@ import Glibc
 /// End-to-end tunnel test — runs against a live tunnel-server + mock backend
 /// Setup (manual):
 ///   1. mock backend:  python3 /tmp/mock_backend.py 28080
-///   2. tunnel-server:  /tmp/tunnel-server -listen=:29001 -backend=127.0.0.1:28080 -crypto=rc4 -secret=testsecret
+///   2. tunnel-server:  /tmp/tunnel-server -listen=:29001 -backend=127.0.0.1:28080 -crypto=aes256cfb -secret=testsecret
 /// Tests skip if those aren't running.
 final class EndToEndTunnelTests: XCTestCase {
 
@@ -70,7 +70,7 @@ final class EndToEndTunnelTests: XCTestCase {
     // MARK: - POSIX socket send/recv (avoids NWConnection timing)
 
     private func sendAndReceive(plain: Data, timeoutMs: Int32) async throws -> Data {
-        let cipher = CipherFactory.make(method: .rc4, secret: secret)
+        let cipher = try XCTUnwrap(CipherFactory.make(method: .aes256cfb, secret: secret))
         let encrypted = cipher.encrypt(plain)
         let (sockAddr, _) = try makeAddr()
 

@@ -3,7 +3,7 @@ import Foundation
 /// 服务端配置反向导入 — 从「已在运行的 tunnel-server」的配置文本还原 ClientConfig
 ///
 /// 支持两种来源（自动识别）：
-/// 1. 启动命令：`qtunnel -listen=:9000 -backend=127.0.0.1:8080 -crypto=rc4 -secret=xxx`
+/// 1. 启动命令：`qtunnel -listen=:9000 -backend=127.0.0.1:8080 -crypto=aes256cfb -secret=xxx`
 /// 2. Debian 包 env 文件（`/etc/default/qtunnel`）：
 ///    ```
 ///    LISTEN=":9000"
@@ -13,6 +13,9 @@ import Foundation
 ///
 /// ⚠️ 命令里的 host 是空的（服务端在本机监听），所以 host 仍需用户指定；
 /// 本 parser 只还原端口 / 加密方式 / secret。
+///
+/// ⚠️ RC4 已从客户端移除：服务端用 `-crypto=rc4`（或不写 `-crypto`，服务端默认值
+/// 就是 rc4）时，这里抛 `ParseError.cryptoNoLongerSupported`，提示用户改用 AES-256-CFB。
 enum ServerCommandParser {
 
     /// 解析结果 → 直接映射到 ClientConfig 的字段
@@ -29,6 +32,8 @@ enum ServerCommandParser {
         case missingSecret
         case invalidPort(flag: String, value: String)
         case invalidCryptoMethod(String)
+        /// 服务端仍在用已从客户端移除的算法（目前只有 RC4）
+        case cryptoNoLongerSupported(reason: String)
 
         var errorDescription: String? {
             switch self {
@@ -42,16 +47,19 @@ enum ServerCommandParser {
                 return "Invalid port in \(flag): \(value)"
             case .invalidCryptoMethod(let value):
                 return "Unknown crypto method: \(value)"
+            case .cryptoNoLongerSupported(let reason):
+                return "RC4 is no longer supported. \(reason) Restart it with -crypto=aes256cfb, then import again."
             }
         }
     }
 
     // MARK: - tunnel-server 的默认值（与 qtunnel-server/src/main.go 一致）
     // 缺少对应 flag 时按服务端的真实默认行为补齐
+    // ⚠️ 服务端的 `-crypto` 默认值就是 rc4，而 RC4 已从客户端移除 ——
+    //    所以「没写 -crypto」= 服务端在用 RC4，必须报错而不是默默填一个值。
 
     private static let defaultListen = ":9001"
     private static let defaultBackend = "127.0.0.1:6400"
-    private static let defaultCrypto = "rc4"
 
     /// 取值的 flag（`-flag value` 形式需要吃掉下一个 token）
     private static let valueFlags: Set<String> = ["listen", "backend", "crypto", "secret", "logto"]
@@ -84,11 +92,21 @@ enum ServerCommandParser {
         }
         let listenValue = values["listen"] ?? defaultListen
         let backendValue = values["backend"] ?? defaultBackend
-        let cryptoValue = values["crypto"] ?? defaultCrypto
 
         let listenPort = try port(from: listenValue, flag: "listen")
         let backendPort = try port(from: backendValue, flag: "backend")
-        guard let crypto = CryptoMethod.allCases.first(where: { $0.cliValue == cryptoValue }) else {
+
+        // crypto：服务端没写 -crypto 时用的是它自己的默认值 —— 目前就是 RC4，
+        // 而 RC4 已从客户端移除，所以这里直接报错让用户改服务端。
+        guard let cryptoValue = values["crypto"] else {
+            throw ParseError.cryptoNoLongerSupported(
+                reason: "This command has no -crypto flag, and the server's default is RC4."
+            )
+        }
+        guard let crypto = CryptoMethod.supported.first(where: { $0.cliValue == cryptoValue }) else {
+            if cryptoValue == CryptoMethod.rc4Legacy.cliValue {
+                throw ParseError.cryptoNoLongerSupported(reason: "This tunnel-server is still using RC4.")
+            }
             throw ParseError.invalidCryptoMethod(cryptoValue)
         }
         return Parsed(

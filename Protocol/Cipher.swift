@@ -29,14 +29,11 @@ enum CipherFactory {
     /// - Parameters:
     ///   - method: 加密方法
     ///   - secret: 明文密码
-    static func make(method: CryptoMethod, secret: String) -> Cipher {
+    /// - Returns: 不支持的算法（如已从客户端移除的 RC4）返回 `nil`
+    static func make(method: CryptoMethod, secret: String) -> Cipher? {
+        guard method.isSupported else { return nil }
         let secretBytes = [UInt8](secret.utf8)
         let key = KeyDerivation.deriveKey(secret: secretBytes, size: method.keySize)
-        switch method {
-        case .rc4:
-            return RC4Cipher(key: key)
-        case .aes256cfb:
-            return AES256CFBCipher(key: key)
-        }
+        return AES256CFBCipher(key: key)
     }
 }

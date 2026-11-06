@@ -24,12 +24,15 @@ struct ClientConfigEditView: View {
         case regenerateSecret
         case importSucceeded
         case importFailed(String)
+        /// 服务端 / 老配置仍在用已被移除的算法（RC4）
+        case cryptoUnsupported(String)
 
         var id: String {
             switch self {
             case .regenerateSecret:     return "regen"
             case .importSucceeded:      return "import-ok"
             case .importFailed(let msg): return "import-err-\(msg)"
+            case .cryptoUnsupported(let msg): return "crypto-unsupported-\(msg)"
             }
         }
     }
@@ -39,10 +42,16 @@ struct ClientConfigEditView: View {
         self.config = config
         _name = State(initialValue: config?.name ?? "")
         _tunnelPortText = State(initialValue: config.map { String($0.tunnelPort) } ?? "")
-        _cryptoMethod = State(initialValue: config?.cryptoMethod ?? .rc4)
+        _cryptoMethod = State(initialValue: config?.cryptoMethod ?? .aes256cfb)
         _secret = State(initialValue: config?.secret ?? Password.generate())
         _backendPortText = State(initialValue: config.map { String($0.backendPort) } ?? "")
         _nameSuggestion = State(initialValue: DockerName.suggest())
+    }
+
+    /// 打开的是一份还在用 RC4 的老配置（RC4 已从客户端移除）
+    private var usesRemovedCrypto: Bool {
+        guard let method = config?.cryptoMethod else { return false }
+        return !method.isSupported
     }
 
     var body: some View {
@@ -66,10 +75,21 @@ struct ClientConfigEditView: View {
                     }
                 }
                 Section("Crypto") {
-                    Picker("Method", selection: $cryptoMethod) {
-                        ForEach(CryptoMethod.allCases, id: \.self) { m in
-                            Text(m.cliValue).tag(m)
+                    if cryptoMethod.isSupported {
+                        Picker("Method", selection: $cryptoMethod) {
+                            ForEach(CryptoMethod.supported, id: \.self) { m in
+                                Text(m.cliValue).tag(m)
+                            }
                         }
+                    } else {
+                        // 老配置还在用已被移除的 RC4 —— 明确告诉用户，并给一个切换入口
+                        Label("RC4 is no longer supported", systemImage: "exclamationmark.triangle.fill")
+                            .font(DS.Font.caption1)
+                            .foregroundStyle(DS.Color.statusDown)
+                        Button("Switch to AES-256-CFB") {
+                            cryptoMethod = .aes256cfb
+                        }
+                        .foregroundStyle(DS.Color.accent)
                     }
                     HStack {
                         Text(secret).font(DS.Font.mono).lineLimit(1).truncationMode(.middle)
@@ -137,6 +157,25 @@ struct ClientConfigEditView: View {
                         message: Text(msg),
                         dismissButton: .default(Text("OK"))
                     )
+                case .cryptoUnsupported(let msg):
+                    return Alert(
+                        title: Text("RC4 is no longer supported"),
+                        message: Text(msg),
+                        primaryButton: .default(Text("Switch to AES-256-CFB")) {
+                            cryptoMethod = .aes256cfb
+                        },
+                        secondaryButton: .cancel(Text("Later"))
+                    )
+                }
+            }
+            .onAppear {
+                // 打开一份还在用 RC4 的老配置 —— 先告诉用户这个算法已经没了
+                // 切换只改加密方式：密码 / 公共端口 / 私密端口都保持不变
+                if usesRemovedCrypto, let cfg = config {
+                    editAlert = .cryptoUnsupported(
+                        CryptoMethod.salvageMessage(tunnelPort: cfg.tunnelPort,
+                                                   backendPort: cfg.backendPort)
+                    )
                 }
             }
         }
@@ -162,6 +201,12 @@ struct ClientConfigEditView: View {
             cryptoMethod = parsed.cryptoMethod
             secret = parsed.secret
             editAlert = .importSucceeded
+        } catch let error as ServerCommandParser.ParseError {
+            if case .cryptoNoLongerSupported = error {
+                editAlert = .cryptoUnsupported(error.localizedDescription)
+            } else {
+                editAlert = .importFailed(error.localizedDescription)
+            }
         } catch {
             editAlert = .importFailed(error.localizedDescription)
         }
@@ -174,7 +219,7 @@ struct ClientConfigEditView: View {
             listenPort: listen,
             backendHost: "127.0.0.1",
             backendPort: bePort,
-            crypto: cryptoMethod.cliValue,
+            crypto: cryptoMethod.serverCmdValue,
             secret: secret
         )
     }

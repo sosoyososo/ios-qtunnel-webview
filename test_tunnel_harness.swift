@@ -11,11 +11,14 @@ struct TestMain {
         let secret = "testsecret"
 
         print("=== tunnel E2E test ===")
-        print("Cipher: RC4, Secret: \(secret)")
+        print("Cipher: AES-256-CFB, Secret: \(secret)")
         print("Target: \(host):\(port)")
 
         // Create cipher using shared CipherFactory
-        let cipher = CipherFactory.make(method: .rc4, secret: secret)
+        guard let cipher = CipherFactory.make(method: .aes256cfb, secret: secret) else {
+            print("ERROR: cipher creation failed")
+            exit(1)
+        }
         print("Cipher created OK")
 
         // Create tunnel connection using shared TunnelConnection

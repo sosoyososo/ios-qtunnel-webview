@@ -6,8 +6,8 @@ import XCTest
 /// 详见 tunnel-server/doc/PROTOCOL.md
 final class KeyDerivationTests: XCTestCase {
 
-    func test_RC4_keyMatchesGoServer() {
-        // 实测：secret="testsecret" → 16 字节 RC4 key，末字节为 0x00
+    func test_16ByteKeyMatchesGoServer() {
+        // 实测：secret="testsecret" → 16 字节 key，末字节为 0x00
         let key = KeyDerivation.deriveKey(secret: Array("testsecret".utf8), size: 16)
         let hex = key.map { String(format: "%02x", $0) }.joined()
         XCTAssertEqual(hex, "217df19d942a4a990ebeed63a9832900")
@@ -35,5 +35,14 @@ final class KeyDerivationTests: XCTestCase {
         // 每次调用结果一致
         let key2 = KeyDerivation.deriveKey(secret: [], size: 16)
         XCTAssertEqual(key, key2)
+    }
+
+    /// RC4(16B) 的 key 就是 AES-256(32B) 的 key 的前 16 字节 ——
+    /// 说明密钥只由 secret 派生，**换算法不需要换密码**。
+    func test_rc4KeyIsPrefixOfAESKey() {
+        let secret = Array("testsecret".utf8)
+        let rc4Key = KeyDerivation.deriveKey(secret: secret, size: 16)
+        let aesKey = KeyDerivation.deriveKey(secret: secret, size: 32)
+        XCTAssertEqual(Array(aesKey.prefix(16)), rc4Key)
     }
 }
