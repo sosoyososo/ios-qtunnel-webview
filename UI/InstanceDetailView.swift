@@ -12,6 +12,7 @@ struct InstanceDetailView: View {
     @State private var webViewIds: [UUID] = []  // 当前 instance 的 webviews
     @State private var copiedLocal = false
     @State private var copiedServerCmd = false
+    @State private var copiedClientCmd = false
     @State private var showingExportConfirm = false
     @State private var copiedExport = false
 
@@ -97,6 +98,14 @@ struct InstanceDetailView: View {
                           systemImage: copiedServerCmd ? "checkmark.circle.fill" : "terminal")
                 }
                 .foregroundStyle(DS.Color.accent)
+                Button {
+                    copyClientCmd()
+                } label: {
+                    Label(copiedClientCmd ? "Copied Client Cmd" : "Copy Client Cmd",
+                          systemImage: copiedClientCmd ? "checkmark.circle.fill" : "laptopcomputer.and.arrow.down")
+                }
+                .foregroundStyle(DS.Color.accent)
+                .disabled(localAddress.isEmpty)
             }
 
             Section("WebViews") {
@@ -236,6 +245,25 @@ struct InstanceDetailView: View {
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(2))
             copiedServerCmd = false
+        }
+    }
+
+    /// 生成可在客户端机器（-clientmode=true）直接粘贴运行的启动命令并拷贝到剪贴板
+    /// listen 复用实例的本地监听地址；crypto 与 Server Cmd 同一规则（老配置换当前支持算法）
+    private func copyClientCmd() {
+        let cmd = ClientCmd.build(
+            listen: localAddress,
+            backendHost: server.host,
+            backendPort: currentConfig.tunnelPort,
+            crypto: currentConfig.cryptoMethod.serverCmdValue,
+            secret: currentConfig.secret
+        )
+        UIPasteboard.general.string = cmd
+        copiedClientCmd = true
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            copiedClientCmd = false
         }
     }
 
