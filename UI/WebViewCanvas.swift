@@ -36,14 +36,14 @@ struct WebViewCanvas: View {
                 )
                 .frame(maxHeight: .infinity)
             }
-            if !isFullscreen {
-                tabStrip
-            }
         }
         .toolbar(isFullscreen ? .hidden : .visible, for: .navigationBar)
-        .overlay {
-            if isFullscreen {
-                fullscreenExitButton
+        // 底部浮动 tab 胶囊：只在多 tab 时出现（单 tab 无切换需求，"+" 已在右上角），
+        // 悬浮于内容之上，不再占一条通栏底栏
+        .overlay(alignment: .bottom) {
+            if !isFullscreen && webViewIds.count > 1 {
+                tabStrip
+                    .padding(.bottom, DS.Spacing.m)
             }
         }
         .navigationTitle(titleText)
@@ -75,6 +75,7 @@ struct WebViewCanvas: View {
         return n
     }
 
+    /// 底部居中浮动胶囊：tab 数字 + "+"，毛玻璃背景，不与内容争抢宽度
     private var tabStrip: some View {
         HStack(spacing: DS.Spacing.s) {
             ForEach(webViewIds, id: \.self) { id in
@@ -83,11 +84,12 @@ struct WebViewCanvas: View {
                         focusedId = id
                     } label: {
                         Text("\(wv.indexInConfig)")
-                            .font(DS.Font.caption1)
-                            .frame(width: 32, height: 28)
-                            .background(id == focusedId ? DS.Color.accent : DS.Color.bgSecondary)
-                            .foregroundStyle(id == focusedId ? .white : DS.Color.labelPrimary)
-                            .clipShape(RoundedRectangle(cornerRadius: DS.Radius.thumb))
+                            .font(DS.Font.caption1.weight(.semibold))
+                            .frame(width: 30, height: 30)
+                            .background(
+                                Circle().fill(id == focusedId ? DS.Color.accent : .clear)
+                            )
+                            .foregroundStyle(id == focusedId ? Color.white : DS.Color.labelPrimary)
                     }
                     .contextMenu {
                         Button(role: .destructive) {
@@ -100,35 +102,15 @@ struct WebViewCanvas: View {
                 addWebView()
             } label: {
                 Image(systemName: "plus")
-                    .frame(width: 32, height: 28)
-                    .background(DS.Color.bgSecondary)
-                    .clipShape(RoundedRectangle(cornerRadius: DS.Radius.thumb))
+                    .font(.system(size: 13, weight: .semibold))
+                    .frame(width: 30, height: 30)
+                    .foregroundStyle(DS.Color.labelPrimary)
             }
         }
-        .padding(.horizontal, DS.Spacing.m)
-        .padding(.vertical, DS.Spacing.s)
-        .background(DS.Color.bgGrouped)
-    }
-
-    /// 全屏模式下的退出入口：右上角浮动按钮，点按退出并保留 tab / 页面状态
-    private var fullscreenExitButton: some View {
-        VStack {
-            HStack {
-                Spacer()
-                Button {
-                    withAnimation { isFullscreen = false }
-                } label: {
-                    Image(systemName: "arrow.down.right.and.arrow.up.left")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(DS.Color.labelPrimary)
-                        .frame(width: 36, height: 36)
-                        .background(.ultraThinMaterial, in: Circle())
-                }
-                .padding(.trailing, DS.Spacing.m)
-                .padding(.top, DS.Spacing.s)
-            }
-            Spacer()
-        }
+        .padding(.horizontal, DS.Spacing.s)
+        .padding(.vertical, DS.Spacing.xs)
+        .background(.ultraThinMaterial, in: Capsule())
+        .shadow(color: .black.opacity(0.15), radius: 6, y: 2)
     }
 
     private func addWebView() {
@@ -185,6 +167,12 @@ private struct WebViewPane: View {
         .onChange(of: instance.localPort) { _, _ in
             // tunnel 启动后把 webview 重定向到 home
             coordinator.load(homeURL)
+        }
+        // 全屏模式浮动工具条：back / forward / home / exit，复用 navBar 同一套动作与禁用逻辑
+        .overlay(alignment: .topTrailing) {
+            if isFullscreen {
+                fullscreenToolbar
+            }
         }
     }
 
@@ -243,6 +231,45 @@ private struct WebViewPane: View {
         .padding(.horizontal, DS.Spacing.m)
         .padding(.vertical, DS.Spacing.s)
         .background(DS.Color.bgSecondary)
+    }
+
+    /// 全屏模式下的浮动导航工具条：右上角毛玻璃胶囊，退出并保留 tab / 页面状态
+    private var fullscreenToolbar: some View {
+        HStack(spacing: DS.Spacing.m) {
+            fullscreenToolbarButton("chevron.left", enabled: coordinator.canGoBack) {
+                coordinator.goBack()
+            }
+            fullscreenToolbarButton("chevron.right", enabled: coordinator.canGoForward) {
+                coordinator.goForward()
+            }
+            fullscreenToolbarButton("house.fill", enabled: homeURL != nil) {
+                coordinator.load(homeURL)
+            }
+            fullscreenToolbarButton("arrow.down.right.and.arrow.up.left", enabled: true) {
+                withAnimation { isFullscreen = false }
+            }
+        }
+        .padding(.horizontal, DS.Spacing.s)
+        .padding(.vertical, DS.Spacing.xs)
+        .background(.ultraThinMaterial, in: Capsule())
+        .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
+        .padding(.trailing, DS.Spacing.m)
+        .padding(.top, DS.Spacing.s)
+    }
+
+    private func fullscreenToolbarButton(
+        _ systemImage: String,
+        enabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(DS.Color.labelPrimary.opacity(enabled ? 1 : 0.3))
+                .frame(width: 36, height: 36)
+                .contentShape(Rectangle())
+        }
+        .disabled(!enabled)
     }
 }
 
