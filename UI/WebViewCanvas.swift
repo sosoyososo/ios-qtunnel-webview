@@ -2,7 +2,7 @@ import SwiftUI
 import WebKit
 
 /// P7 — 多 webview 容器
-/// iPhone：tab strip 切换，单 webview 全屏
+/// iPhone：tab strip 切换，单 webview 全屏；支持刷新 / 加载进度 / 全屏查看
 /// iPad：自由浮动（占位，未来扩展）
 struct WebViewCanvas: View {
     @Environment(AppEnvironment.self) private var env
@@ -12,6 +12,7 @@ struct WebViewCanvas: View {
 
     @State private var webViewIds: [UUID] = []
     @State private var focusedId: UUID?
+    @State private var isFullscreen = false
 
     private var allWebViews: [WebViewState] {
         env.store.data.webViews
@@ -22,7 +23,11 @@ struct WebViewCanvas: View {
     var body: some View {
         VStack(spacing: 0) {
             if let id = focusedId, let wv = allWebViews.first(where: { $0.id == id }) {
-                WebViewPane(webView: wv, instance: instance, config: config)
+                WebViewPane(
+                    webView: wv, instance: instance, config: config,
+                    isFullscreen: $isFullscreen,
+                    onClose: { closeWebView(wv.id) }
+                )
             } else {
                 ContentUnavailableView(
                     "No WebView",
@@ -31,7 +36,15 @@ struct WebViewCanvas: View {
                 )
                 .frame(maxHeight: .infinity)
             }
-            tabStrip
+            if !isFullscreen {
+                tabStrip
+            }
+        }
+        .toolbar(isFullscreen ? .hidden : .visible, for: .navigationBar)
+        .overlay {
+            if isFullscreen {
+                fullscreenExitButton
+            }
         }
         .navigationTitle(titleText)
         .navigationBarTitleDisplayMode(.inline)
@@ -97,6 +110,27 @@ struct WebViewCanvas: View {
         .background(DS.Color.bgGrouped)
     }
 
+    /// 全屏模式下的退出入口：右上角浮动按钮，点按退出并保留 tab / 页面状态
+    private var fullscreenExitButton: some View {
+        VStack {
+            HStack {
+                Spacer()
+                Button {
+                    withAnimation { isFullscreen = false }
+                } label: {
+                    Image(systemName: "arrow.down.right.and.arrow.up.left")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(DS.Color.labelPrimary)
+                        .frame(width: 36, height: 36)
+                        .background(.ultraThinMaterial, in: Circle())
+                }
+                .padding(.trailing, DS.Spacing.m)
+                .padding(.top, DS.Spacing.s)
+            }
+            Spacer()
+        }
+    }
+
     private func addWebView() {
         let next = (allWebViews.map(\.indexInConfig).max() ?? 0) + 1
         let wv = WebViewState(clientInstanceId: instance.id, indexInConfig: next)
@@ -114,12 +148,14 @@ struct WebViewCanvas: View {
     }
 }
 
-/// 单 webview pane：navigation bar (back/home/close) + WKWebView
+/// 单 webview pane：navigation bar (back/home/forward/reload/fullscreen/close) + WKWebView
+/// isFullscreen = true 时隐藏 navBar，只留加载进度条 + webview
 private struct WebViewPane: View {
-    @Environment(AppEnvironment.self) private var env
     let webView: WebViewState
     let instance: ClientInstance
     let config: ClientConfig
+    @Binding var isFullscreen: Bool
+    let onClose: () -> Void
 
     @StateObject private var coordinator = WebViewCoordinator()
 
@@ -130,7 +166,12 @@ private struct WebViewPane: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            navBar
+            if !isFullscreen {
+                navBar
+            }
+            if coordinator.isLoading {
+                progressBar
+            }
             if let url = homeURL {
                 TunneledWebView(url: url, coordinator: coordinator)
             } else {
@@ -145,6 +186,13 @@ private struct WebViewPane: View {
             // tunnel 启动后把 webview 重定向到 home
             coordinator.load(homeURL)
         }
+    }
+
+    /// 加载进度条 — estimatedProgress KVO 驱动，加载结束即消失
+    private var progressBar: some View {
+        ProgressView(value: coordinator.estimatedProgress)
+            .progressViewStyle(.linear)
+            .tint(DS.Color.accent)
     }
 
     private var navBar: some View {
@@ -174,8 +222,20 @@ private struct WebViewPane: View {
             }
             .disabled(!coordinator.canGoForward)
 
+            Button {
+                coordinator.reload()
+            } label: {
+                Image(systemName: "arrow.clockwise")
+            }
+
+            Button {
+                withAnimation { isFullscreen = true }
+            } label: {
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+            }
+
             Button(role: .destructive) {
-                env.store.deleteWebView(webView.id)
+                onClose()
             } label: {
                 Image(systemName: "xmark")
             }
@@ -186,33 +246,53 @@ private struct WebViewPane: View {
     }
 }
 
-/// 把 WKWebView 的 canGoBack/canGoForward 状态暴露给 SwiftUI
+/// 把 WKWebView 的 canGoBack/canGoForward/加载进度状态暴露给 SwiftUI
 @MainActor
 final class WebViewCoordinator: NSObject, ObservableObject {
     @Published var canGoBack = false
     @Published var canGoForward = false
+    @Published var estimatedProgress: Double = 0
+    @Published var isLoading = false
 
     weak var webView: WKWebView?
+    /// 下拉刷新控件 — 加载结束时收起
+    fileprivate weak var refreshControl: UIRefreshControl?
+
+    private static let observedKeyPaths = ["canGoBack", "canGoForward", "estimatedProgress", "loading"]
 
     func goBack() { webView?.goBack() }
     func goForward() { webView?.goForward() }
+    func reload() { webView?.reload() }
     func load(_ url: URL?) {
         guard let url else { return }
         webView?.load(URLRequest(url: url))
     }
 
+    /// 每个 WKWebView 实例的首次加载只触发一次，避免 updateUIView / 异步重试并发重复加载
+    fileprivate func startInitialLoad(_ url: URL, in webView: WKWebView) {
+        let key = ObjectIdentifier(webView)
+        guard !initialLoadedWebViews.contains(key) else { return }
+        initialLoadedWebViews.insert(key)
+        webView.load(URLRequest(url: url))
+    }
+    private var initialLoadedWebViews: Set<ObjectIdentifier> = []
+
     fileprivate func attach(_ webView: WKWebView) {
         self.webView = webView
-        webView.addObserver(self, forKeyPath: "canGoBack", options: .new, context: nil)
-        webView.addObserver(self, forKeyPath: "canGoForward", options: .new, context: nil)
+        for keyPath in Self.observedKeyPaths {
+            webView.addObserver(self, forKeyPath: keyPath, options: .new, context: nil)
+        }
         canGoBack = webView.canGoBack
         canGoForward = webView.canGoForward
+        estimatedProgress = webView.estimatedProgress
+        isLoading = webView.isLoading
     }
 
     fileprivate func detach() {
         guard let wv = webView else { return }
-        wv.removeObserver(self, forKeyPath: "canGoBack")
-        wv.removeObserver(self, forKeyPath: "canGoForward")
+        for keyPath in Self.observedKeyPaths {
+            wv.removeObserver(self, forKeyPath: keyPath)
+        }
         webView = nil
     }
 
@@ -223,14 +303,22 @@ final class WebViewCoordinator: NSObject, ObservableObject {
         context: UnsafeMutableRawPointer?
     ) {
         guard let wv = webView else { return }
-        if keyPath == "canGoBack" { canGoBack = wv.canGoBack }
-        if keyPath == "canGoForward" { canGoForward = wv.canGoForward }
+        switch keyPath {
+        case "canGoBack": canGoBack = wv.canGoBack
+        case "canGoForward": canGoForward = wv.canGoForward
+        case "estimatedProgress": estimatedProgress = wv.estimatedProgress
+        case "loading":
+            isLoading = wv.isLoading
+            if !wv.isLoading { refreshControl?.endRefreshing() }
+        default: break
+        }
     }
 
     deinit {
         if let wv = webView {
-            wv.removeObserver(self, forKeyPath: "canGoBack")
-            wv.removeObserver(self, forKeyPath: "canGoForward")
+            for keyPath in Self.observedKeyPaths {
+                wv.removeObserver(self, forKeyPath: keyPath)
+            }
         }
     }
 }
@@ -245,15 +333,29 @@ private struct TunneledWebView: UIViewRepresentable {
         cfg.defaultWebpagePreferences.allowsContentJavaScript = true
         let webView = WKWebView(frame: .zero, configuration: cfg)
         webView.allowsBackForwardNavigationGestures = true
-        webView.load(URLRequest(url: url))
         coordinator.attach(webView)
+
+        // 下拉刷新 — 加载结束由 coordinator 的 loading KVO 收起
+        let refresh = UIRefreshControl()
+        refresh.addAction(UIAction { [weak coordinator] _ in
+            coordinator?.reload()
+        }, for: .valueChanged)
+        webView.scrollView.refreshControl = refresh
+        coordinator.refreshControl = refresh
         return webView
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
-        // 仅在 url 变化时重新加载
-        if webView.url == nil {
-            webView.load(URLRequest(url: url))
+        // 首次加载延迟到视图挂上 window：挂载前发起 load 会收到页面但不绘制（白屏），
+        // reload 时视图已在 window 中所以能画。只在未加载时触发一次。
+        guard webView.url == nil else { return }
+        if webView.window != nil {
+            coordinator.startInitialLoad(url, in: webView)
+        } else {
+            DispatchQueue.main.async { [weak webView, weak coordinator] in
+                guard let webView, let coordinator, webView.url == nil, webView.window != nil else { return }
+                coordinator.startInitialLoad(url, in: webView)
+            }
         }
     }
 
