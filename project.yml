@@ -56,7 +56,7 @@ targets:
         DEVELOPMENT_TEAM: 25FH23Q3GA
         # archive / TestFlight 需要；命令行 `MARKETING_VERSION=` / `CURRENT_PROJECT_VERSION=` 可覆盖
         MARKETING_VERSION: "0.1.0"
-        CURRENT_PROJECT_VERSION: "1"
+        CURRENT_PROJECT_VERSION: "3"
 
   QtunnelTests:
     type: bundle.unit-test
