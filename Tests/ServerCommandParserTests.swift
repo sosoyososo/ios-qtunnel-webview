@@ -79,6 +79,44 @@ final class ServerCommandParserTests: XCTestCase {
         XCTAssertEqual(parsed.secret, "abcdefghij")
     }
 
+    // MARK: - 客户端命令
+
+    func test_clientCmdFormatMatchesServerStyle() {
+        let cmd = ClientCmd.build(
+            listen: "127.0.0.1:61267",
+            backendHost: "118.178.231.87",
+            backendPort: 13327,
+            crypto: "aes256cfb",
+            secret: "abcdefghij"
+        )
+        XCTAssertEqual(
+            cmd,
+            """
+            qtunnel -clientmode=true \\
+              -listen=127.0.0.1:61267 \\
+              -backend=118.178.231.87:13327 \\
+              -crypto=aes256cfb \\
+              -secret=abcdefghij
+            """
+        )
+    }
+
+    func test_roundTripsClientCmdGeneratedByApp() throws {
+        // App 里「Copy Client Cmd」产出的命令，必须能被自己解析回来
+        let cmd = ClientCmd.build(
+            listen: "127.0.0.1:61267",
+            backendHost: "118.178.231.87",
+            backendPort: 13327,
+            crypto: "aes256cfb",
+            secret: "abcdefghij"
+        )
+        let parsed = try ServerCommandParser.parse(cmd)
+        XCTAssertEqual(parsed.listenPort, 61267)
+        XCTAssertEqual(parsed.backendPort, 13327)
+        XCTAssertEqual(parsed.cryptoMethod, .aes256cfb)
+        XCTAssertEqual(parsed.secret, "abcdefghij")
+    }
+
     // MARK: - env 文件
 
     func test_parsesDebianEnvFile() throws {
