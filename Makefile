@@ -211,6 +211,17 @@ ios-tf: asc-check
 	  -f $(EXPORT_DIR)/$(APP_NAME).ipa \
 	  --apiKey $(ASC_API_KEY_ID) --apiIssuer $(ASC_API_ISSUER) --type ios
 	@echo "→ Uploaded. Track processing: appstoreconnect.apple.com → My Apps → TestFlight"
+# ── Release tail (after EVERY upload, before a release task may end) ─────────
+# 1. Poll GET /v1/builds?filter[app]=<app-id> until processingState=VALID.
+# 2. Add the build to the internal beta group "friend"
+#    (group id 1c3139b1-8cd5-4b34-b14c-49bdd0123d3c) — iOS beta groups do NOT
+#    pick up builds automatically:
+#    POST /v1/betaGroups/1c3139b1-8cd5-4b34-b14c-49bdd0123d3c/relationships/builds
+# 3. Verify all three by API: VALID + usesNonExemptEncryption=false + the build
+#    is in the group. The wait → group-add → verify protocol is owned by the
+#    `fastlane-upload` skill.
+# Export compliance is baked into App/Info.plist (ITSAppUsesNonExemptEncryption
+# = NO), so no MISSING_EXPORT_COMPLIANCE step should ever appear again.
 
 # ── Cleanup ──────────────────────────────────────────────────────────────────
 clean:
